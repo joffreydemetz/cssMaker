@@ -17,7 +17,7 @@ class MyCssMaker extends CssMaker
 
         $this->variables->set($this->screenBreakpointName, '@sm-max-width');
 
-        $this->output->setVerbosity(\JDZ\Output\Output::VERBOSITY_ALL);
+        $this->output->setVerbosity(32); // all
 
         $fontsPath = realpath(__DIR__ . '/../fonts/') . '/';
         $formats = ['ttf', 'woff2', 'woff'];

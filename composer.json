@@ -22,7 +22,7 @@
     ],
     "require": {
         "php": ">=8.2",
-        "jdz/output": "^1.0",
+        "jdz/output": "^1.0 || ^2.0",
         "jdz/data": "^2.0",
         "symfony/yaml": "^7.4",
         "symfony/process": "^7.4"

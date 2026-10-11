@@ -57,7 +57,8 @@ class CssMaker
 
     if (null === $output) {
       $output = new Output();
-      $output->setVerbosity(\JDZ\Output\Output::VERBOSITY_NONE);
+      // 0 = none: jdz/output 2.x dropped the VERBOSITY_* constants, both majors take the integer
+      $output->setVerbosity(0);
     }
 
     $this->output = $output;

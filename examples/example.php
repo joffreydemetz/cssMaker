@@ -46,7 +46,7 @@ if (!\is_dir(__DIR__ . '/' . $target . '/images/')) {
 require_once __DIR__ . '/src/MyCssMaker.php';
 
 $output = new \JDZ\Output\Output();
-$output->setVerbosity(\JDZ\Output\Output::VERBOSITY_ALL);
+$output->setVerbosity(32); // all
 
 $nodejsBinPath = realpath(__DIR__ . '/../node_modules/.bin/') . DIRECTORY_SEPARATOR;
 
