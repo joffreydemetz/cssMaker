@@ -95,31 +95,17 @@ You can extend the CssMaker class and add your own categories as needed.
 - **`queries`**: Custom media queries
 - **`print`**: Print-specific styles (wrapped in `@media print`)
 
-## Configuration Files
+## PostCSS
 
-### PostCSS Configuration (`postcss.json`)
+`process()` runs `postcss` on the compiled CSS with two plugins, `autoprefixer` and `postcss-discard-comments`, reading it with `postcss-safe-parser`. No configuration file is involved: the plugins are passed on the command line, and the safe parser goes through `resources/postcss-safe-syntax.cjs` (postcss-cli 11 cannot load it as `--parser`).
 
-```json
-{
-    "use": [
-        "autoprefixer",
-        "postcss-discard-comments",
-        "postcss-safe-parser"
-    ],
-    "remove": true,
-    "add": true,
-    "autoprefixer": {
-        "browsers": "> .5%, last 2 versions, not dead"
-    }
-}
-```
+The autoprefixer target is a list of [browserslist](https://github.com/browserslist/browserslist) queries, handed to postcss in the `BROWSERSLIST` environment variable, which takes precedence over any `.browserslistrc` or `package.json` key:
 
-### Browserslist Configuration (`.browserslistrc`)
+```php
+$cssMaker->getBrowserslist(); // ['> .5%', 'last 2 versions', 'not dead'] (default)
 
-```
-> .5%
-last 2 versions
-not dead
+$cssMaker->setBrowserslist(['defaults']);
+$cssMaker->setBrowserslist(['> .1%', 'not dead']);
 ```
 
 ## Advanced Features
@@ -149,7 +135,7 @@ $variables->set('screen-breakpoint', '768px');
 use JDZ\Output\Output;
 
 $output = new Output();
-$output->setVerbosity(Output::VERBOSITY_ALL); // jdz/output 1.x verbosity constant
+$output->setVerbosity(32); // all: Output::VERBOSITY_ALL on jdz/output 1.x, Verbosity::ALL on 2.x
 
 $cssMaker = new CssMaker($output);
 // Now you'll see detailed processing information
@@ -176,9 +162,9 @@ The CssMaker follows a structured build pipeline:
    - Generate source CSS file
 
 4. **🎯 PostCSS Processing**
-   - Apply autoprefixer for vendor prefixes
-   - Process with PostCSS plugins
-   - Use browserslist configuration
+   - Apply autoprefixer for vendor prefixes, for the `setBrowserslist()` target
+   - Drop comments with postcss-discard-comments
+   - Read the CSS with postcss-safe-parser
 
 5. **🧹 Optimization**
    - Remove CSS comments and unnecessary whitespace
@@ -235,12 +221,13 @@ try {
 - Missing required directories
 - Invalid LESS syntax
 - Missing Node.js dependencies (`lessc`, `postcss`, `minify`)
+- A font file that `addFont()` cannot find or copy (`Font file not found: …`, `Font file not copied: … to …`)
 - File permission issues
 - Malformed configuration files
 
 ## Testing
 
-CssMaker includes a comprehensive test suite. See [TESTS.md](TESTS.md) for detailed information.
+CssMaker includes a comprehensive test suite. The tests that run `lessc`, `postcss` and `minify` need the Node.js tools (`composer npm:local` or `npm:global`).
 
 ```bash
 # Run all tests
@@ -271,32 +258,24 @@ The example demonstrates:
 
 ## Browser Support
 
-Default configuration targets:
+The default target, `> .5%, last 2 versions, not dead`:
 
 - **Modern Browsers**: Chrome, Firefox, Safari, Edge (last 2 versions)
 - **Market Share**: Browsers with > 0.5% usage
 - **Security**: Excludes browsers without security updates
 - **Mobile**: iOS Safari, Chrome Mobile
 
-Customize in `.browserslistrc`:
+Customize with `setBrowserslist()`:
 
-```
-# Conservative approach
-> 1%
-last 3 versions
-not dead
+```php
+// browserslist's own defaults
+$cssMaker->setBrowserslist(['defaults']);
 
-# Modern approach  
-> 0.25%
-last 2 versions
-not dead
-not ie 11
+// Conservative approach
+$cssMaker->setBrowserslist(['> 1%', 'last 3 versions', 'not dead']);
 
-# Legacy support
-> 0.5%
-last 2 versions
-not dead
-ie >= 11
+// Modern approach
+$cssMaker->setBrowserslist(['> 0.25%', 'last 2 versions', 'not dead']);
 ```
 
 ## Requirements
@@ -306,7 +285,7 @@ ie >= 11
 - **Node.js + npm**: for the `lessc`, `postcss` (postcss-cli, autoprefixer, postcss-safe-parser, postcss-discard-comments) and `minify` command line tools — `composer npm:local` or `composer npm:global` installs them. If they are not on the `PATH`, pass their directory (with a trailing slash) as the second constructor argument: `new CssMaker($output, '/path/to/node_modules/.bin/')`.
 
 ### PHP Dependencies
-- `jdz/output`: ^1.0 (Output handling)
+- `jdz/output`: ^1.0 || ^2.0 (Output handling)
 - `jdz/data`: ^2.0 (Data processing)
 - `symfony/yaml`: ^7.4 (YAML parsing)
 - `symfony/process`: ^7.4 (External process execution)
@@ -357,7 +336,7 @@ Enable verbose output for troubleshooting:
 use JDZ\Output\Output;
 
 $output = new Output();
-$output->setVerbosity(Output::VERBOSITY_ALL); // jdz/output 1.x verbosity constant
+$output->setVerbosity(32); // all: Output::VERBOSITY_ALL on jdz/output 1.x, Verbosity::ALL on 2.x
 
 $cssMaker = new CssMaker($output);
 // Detailed processing information will be displayed
@@ -381,6 +360,7 @@ MIT License - see [LICENSE](LICENSE) file for details.
 
 ## Changelog
 
+- **1.0.4** — `postcss()` applies its plugins: the arguments were out of order (`--config` swallowed `--no-map`, `postcss.json` was read as a second input) and postcss-cli 8+ never reads a `postcss.json`, so autoprefixer and postcss-discard-comments never ran. The plugins are now passed on the command line, postcss-safe-parser through a syntax wrapper (`resources/postcss-safe-syntax.cjs`), and the autoprefixer target is `setBrowserslist()` (default `> .5%, last 2 versions, not dead`), passed in `BROWSERSLIST`; `postcss.json` and `.browserslistrc` are gone. The unminified CSS loses its comments and the spaces before `{` and after `:`. A font file that `addFont()` cannot find or copy throws a `LessMakerException` with its path (it was logged and skipped, leaving an `@font-face` pointing at nothing). `jdz/output` ^1.0 || ^2.0.
 - **1.0.3** — The cleaner no longer strips `//` "comments": lessc already removes them, and the pattern cut every URL (`url(https://…)`, SVG data URIs) to the end of its line. Each `/* */` comment ends at its own close (`/**/` used to swallow the next rule); no-break spaces and non-UTF-8 bytes survive (`removeSpaces()` was a TypeError on Latin-1). `@font-face` lists woff2 before ttf. A second `process()` on one maker merges the font themes once; minify writes through a build path with spaces; a font without an id throws its own error. `trim()` replaces `mb_trim()` (PHP 8.4 only, under `php >=8.2`).
 
 - **1.0.2** — PHP >= 8.2, `jdz/data` ^2.0, Symfony ^7.4, PHPUnit 11; the cleaner also strips `//` single-line comments, and removes comments before collapsing whitespace.
