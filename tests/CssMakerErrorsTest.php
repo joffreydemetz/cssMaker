@@ -33,6 +33,21 @@ class CssMakerErrorsTest extends InitializedMakerCase
                 static fn(string $dir) => (new CssMaker())->addFont((object) ['id' => 'f', 'family' => 'F']),
                 'Font object is missing required property: files',
             ],
+            // 1.0.4 (D32): a font file that cannot be copied stops the build (it was logged and skipped)
+            'font file missing' => [
+                static fn(string $dir) => (new CssMaker())->setBuildPaths($dir)->addFont((object) ['id' => 'f', 'family' => 'F', 'files' => ['woff' => $dir . '/missing.woff']]),
+                'Font file not found: {dir}/missing.woff',
+            ],
+            'font file not copied' => [
+                static function (string $dir): void {
+                    $maker = (new CssMaker())->setBuildPaths($dir);
+                    file_put_contents($dir . '/f.woff', 'woff bytes');
+                    // the target is a folder: copy() fails
+                    mkdir($dir . '/build/fonts/f.woff');
+                    @$maker->addFont((object) ['id' => 'f', 'family' => 'F', 'files' => ['woff' => $dir . '/f.woff']]);
+                },
+                'Font file not copied: {dir}/f.woff to {dir}/build/fonts/f.woff',
+            ],
             'process() before setBuildPaths()' => [
                 static fn(string $dir) => (new CssMaker())->process(),
                 'Base, tmp, target CSS or target font paths are not set',

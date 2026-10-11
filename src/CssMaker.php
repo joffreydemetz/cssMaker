@@ -149,17 +149,21 @@ class CssMaker
 
       $font->load();
 
+      // a font file that cannot be copied stops the build (it was logged and skipped,
+      // leaving an @font-face pointing at nothing)
       foreach ($font->getFormatFiles() as $file) {
-        try {
-          $this->copyFile($file->source, $this->targetFontPath . $file->filename);
-        } catch (\Throwable $e) {
-          $this->output->error($e->getMessage());
+        if (!\file_exists($file->source)) {
+          throw new LessMakerException('Font file not found: ' . $file->source);
         }
+
+        $this->copyFile($file->source, $this->targetFontPath . $file->filename);
       }
 
       $this->fonts[$font->id] = $font;
+    } catch (LessMakerException $e) {
+      throw $e;
     } catch (\Throwable $e) {
-      $this->output->error($e->getMessage());
+      throw new LessMakerException('Font ' . $font->id . ': ' . $e->getMessage(), 0, $e);
     }
   }
 
@@ -458,20 +462,13 @@ class CssMaker
     $this->output->dump('  Source: ' . $this->shortenPath($source));
     $this->output->dump('  Target: ' . $this->shortenPath($target));
 
-    if (!\file_exists($source)) {
-      $this->output->dump('  Source file does not exist');
-      return;
-    }
-
-    try {
-      copy($source, $target);
-      $this->output->dump('  OK');
-    } catch (\Throwable $e) {
+    // a failure throws (it was logged and skipped); copy() fails with a warning and false
+    if (!\file_exists($source) || false === @copy($source, $target)) {
       $this->output->dump('  KO');
-
-      $this->output->error('Error copying ' . $this->shortenPath($source) . ' to ' . $this->shortenPath($target));
-      $this->output->error($e->getMessage());
+      throw new LessMakerException('Font file not copied: ' . $source . ' to ' . $target);
     }
+
+    $this->output->dump('  OK');
   }
 
   protected function removeFile(string $path): void

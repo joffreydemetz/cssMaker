@@ -107,8 +107,6 @@ class CssMakerTest extends InitializedMakerCase
         ]);
         // same id: the first font stays
         $maker->addFont((object) ['id' => 'test-font', 'family' => 'Ignored', 'files' => ['woff' => $woff2]]);
-        // a missing file is still declared, with nothing to copy
-        $maker->addFont((object) ['id' => 'missing', 'family' => 'Missing', 'files' => ['woff' => $src . 'missing.woff']]);
         $maker->process('theme');
 
         $this->assertSame($this->lines([
@@ -118,11 +116,6 @@ class CssMakerTest extends InitializedMakerCase
             '  font-style: normal;',
             '  font-weight: 400;',
             "  src: url('@{PATH_FONTS}test-font.woff2') format('woff2');",
-            '}',
-            '',
-            '@font-face {',
-            "  font-family: 'Missing';",
-            "  src: url('@{PATH_FONTS}missing.woff') format('woff');",
             '}',
             '',
             '',
