@@ -26,6 +26,8 @@ class CssMaker
   protected ?string $tmpPath = null;
   protected ?string $targetCssPath = null;
   protected ?string $targetFontPath = null;
+  /** the autoprefixer target (browserslist queries) */
+  protected array $browserslist = ['> .5%', 'last 2 versions', 'not dead'];
   protected ?string $localFontPath = null;
 
   protected Output $output;
@@ -300,8 +302,33 @@ class CssMaker
     }
   }
 
+  public function setBrowserslist(array $queries): self
+  {
+    $this->browserslist = array_values($queries);
+    return $this;
+  }
+
+  public function getBrowserslist(): array
+  {
+    return $this->browserslist;
+  }
+
   /**
-   * Processes the CSS file using the postcss command line tool.
+   * resources/postcss-safe-syntax.cjs as a file:// URL (postcss-cli import()s it).
+   */
+  protected function safeSyntaxUrl(): string
+  {
+    $path = str_replace('\\', '/', (string) realpath(dirname(__DIR__) . '/resources/postcss-safe-syntax.cjs'));
+
+    return 'file://' . (str_starts_with($path, '/') ? '' : '/') . str_replace(' ', '%20', $path);
+  }
+
+  /**
+   * Processes the CSS file using the postcss command line tool: autoprefixer (for the
+   * browserslist target) and postcss-discard-comments, read with postcss-safe-parser.
+   *
+   * The arguments used to be out of order (--config swallowed --no-map, postcss.json was
+   * read as a second input) and postcss-cli 8+ never reads a postcss.json: no plugin ran.
    */
   protected function postcss(string $cssFilePath): void
   {
@@ -310,12 +337,18 @@ class CssMaker
     try {
       $process = new \Symfony\Component\Process\Process([
         $this->nodejsBinPath . 'postcss',
-        '--replace',
-        '--verbose',
-        '--config',
-        '--no-map',
-        'postcss.json',
         $cssFilePath,
+        '--replace',
+        '--no-map',
+        // postcss-safe-parser through a syntax wrapper: postcss-cli 11 cannot load it as --parser
+        '--syntax',
+        $this->safeSyntaxUrl(),
+        '--use',
+        'autoprefixer',
+        'postcss-discard-comments',
+      ], null, [
+        // browserslist reads its target from this variable, ahead of any config file
+        'BROWSERSLIST' => implode(', ', $this->browserslist),
       ]);
 
       if (0 !== $process->run()) {

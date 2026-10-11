@@ -172,14 +172,15 @@ class CssMakerTest extends InitializedMakerCase
         $this->assertSame(['theme.css', 'theme.less', 'theme.min.css'], $this->listing($this->targetCssDir));
         $this->assertSame([], $this->listing($this->tempDir . DIRECTORY_SEPARATOR . 'tmp'));
         $this->assertSame(
-            'html { font-family: "Helvetica Neue", Arial, sans-serif; font-size: 14px; line-height: 1.5; }'
-                . ' body { margin: 0; padding: 0; background: #fff; color: #333; }'
-                . ' * { box-sizing: border-box; }'
-                . ' .test-class { color: #333; font-size: 14px; }'
-                . ' .test-class .nested { background: #666666; }'
-                . ' @media (max-width: 899px) { .nav { display: none; } }'
-                . ' @media (min-width: 900px) { .nav { display: flex; } }'
-                . ' @media print { .nav { display: none; } }',
+            // postcss-discard-comments also trims the spaces before { and after : (1.0.4: the plugins run)
+            'html{ font-family:"Helvetica Neue", Arial, sans-serif; font-size:14px; line-height:1.5; }'
+                . ' body{ margin:0; padding:0; background:#fff; color:#333; }'
+                . ' *{ box-sizing:border-box; }'
+                . ' .test-class{ color:#333; font-size:14px; }'
+                . ' .test-class .nested{ background:#666666; }'
+                . ' @media (max-width: 899px){ .nav{ display:none; } }'
+                . ' @media (min-width: 900px){ .nav{ display:flex; } }'
+                . ' @media print{ .nav{ display:none; } }',
             file_get_contents($this->targetCssDir . DIRECTORY_SEPARATOR . 'theme.css')
         );
         $this->assertSame(
