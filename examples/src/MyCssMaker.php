@@ -3,6 +3,7 @@
 use JDZ\CssMaker\CssMaker;
 use JDZ\FontManager\FontsDb;
 use JDZ\Output\Output;
+use JDZ\Output\Verbosity;
 
 require_once __DIR__ . '/Glyphicons.php';
 require_once __DIR__ . '/Flags.php';
@@ -17,7 +18,7 @@ class MyCssMaker extends CssMaker
 
         $this->variables->set($this->screenBreakpointName, '@sm-max-width');
 
-        $this->output->setVerbosity(32); // all
+        $this->output->setVerbosity(Verbosity::ALL);
 
         $fontsPath = realpath(__DIR__ . '/../fonts/') . '/';
         $formats = ['ttf', 'woff2', 'woff'];

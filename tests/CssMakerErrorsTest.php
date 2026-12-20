@@ -48,6 +48,20 @@ class CssMakerErrorsTest extends InitializedMakerCase
                 },
                 'Font file not copied: {dir}/f.woff to {dir}/build/fonts/f.woff',
             ],
+            // 1.1.0: the font files were copied into the current directory
+            'addFont() before setBuildPaths()' => [
+                static function (string $dir): void {
+                    file_put_contents($dir . '/f.woff', 'woff bytes');
+                    $cwd = getcwd();
+                    chdir($dir);
+                    try {
+                        (new CssMaker())->addFont((object) ['id' => 'f', 'family' => 'F', 'files' => ['woff' => $dir . '/f.woff']]);
+                    } finally {
+                        chdir($cwd);
+                    }
+                },
+                'Call setBuildPaths() before addFont(): the target fonts folder is not set',
+            ],
             'process() before setBuildPaths()' => [
                 static fn(string $dir) => (new CssMaker())->process(),
                 'Base, tmp, target CSS or target font paths are not set',
@@ -74,13 +88,25 @@ class CssMakerErrorsTest extends InitializedMakerCase
                 },
                 'Fonts path does not exist: {dir}/dist/fonts/',
             ],
+            // 1.1.0: the write itself throws (it was logged, and a file left by the previous build passed)
             'LESS file not written' => [
+                static fn(string $dir) => (new CssMaker())->setBuildPaths($dir)->process('missing/theme'),
+                'File not written: {dir}/build/css/missing/theme.less',
+            ],
+            'a stale LESS path that cannot be written' => [
                 static function (string $dir): void {
-                    $maker = (new CssMaker())->setBuildPaths($dir);
-                    // the theme's folder does not exist: file_put_contents() warns, silenced to reach the throw
-                    @$maker->process('missing/theme');
+                    // default.less is a folder: file_exists() is true, so the old check let lessc compile it
+                    mkdir($dir . '/build/css/default.less');
+                    (new CssMaker(null, Helper::stubTools($dir)))->setBuildPaths($dir)->process();
                 },
-                'LESS file not created: {dir}/build/css/missing/theme.less',
+                'File not written: {dir}/build/css/default.less',
+            ],
+            'a YAML variables file that does not parse' => [
+                static function (string $dir): void {
+                    file_put_contents($dir . '/vars.yml', "a: b: c:\n  - x\n    y: z\n");
+                    (new CssMaker())->setBuildPaths($dir)->addLessFiles(['variables' => [$dir . '/vars.yml']]);
+                },
+                'Variables file {dir}/vars.yml: ',
             ],
             'lessc exits 0 without writing the CSS' => [
                 static fn(string $dir) => (new CssMaker(null, Helper::stubTools($dir, ['lessc' => ''])))->setBuildPaths($dir)->process(),
@@ -93,7 +119,9 @@ class CssMakerErrorsTest extends InitializedMakerCase
     public function testThrowsLessMakerException(\Closure $scenario, string $message): void
     {
         $this->expectException(LessMakerException::class);
-        $this->expectExceptionMessageMatches('/^' . preg_quote(strtr($message, ['{dir}' => $this->tempDir]), '/') . '\z/');
+        // a message ending in ': ' is a prefix (the YAML parser's own text follows)
+        $expected = preg_quote(strtr($message, ['{dir}' => $this->tempDir]), '/');
+        $this->expectExceptionMessageMatches('/^' . $expected . (str_ends_with($message, ': ') ? '' : '\z') . '/');
 
         $scenario($this->tempDir);
     }
@@ -119,5 +147,80 @@ class CssMakerErrorsTest extends InitializedMakerCase
         );
 
         $maker->process();
+    }
+
+    public function testNoTemporaryFileIsLeftWhenAToolFails(): void
+    {
+        // the VARIABLES_*.less file was written to tmp/ and never merged; a failure left it there
+        $bin = Helper::stubTools($this->tempDir, ['lessc' => 'exit(3);']);
+        $maker = (new CssMaker(null, $bin))->setBuildPaths($this->tempDir);
+
+        try {
+            $maker->process();
+            $this->fail('lessc failed: process() must throw');
+        } catch (ProcessFailedException) {
+        }
+
+        $this->assertSame([], array_values(array_diff(scandir($this->tempDir . DIRECTORY_SEPARATOR . 'tmp'), ['.', '..'])));
+    }
+
+    public function testAToolOverTheProcessTimeoutIsStopped(): void
+    {
+        $bin = Helper::stubTools($this->tempDir, ['lessc' => 'sleep(3);']);
+        $maker = (new CssMaker(null, $bin))->setBuildPaths($this->tempDir)->setProcessTimeout(1);
+
+        $this->expectException(\Symfony\Component\Process\Exception\ProcessTimedOutException::class);
+
+        $maker->process();
+    }
+
+    public function testTheProcessTimeoutDefaultsToSixtySeconds(): void
+    {
+        $this->assertSame(60.0, (new CssMaker())->getProcessTimeout());
+        $this->assertNull((new CssMaker())->setProcessTimeout(null)->getProcessTimeout(), 'null: no timeout');
+    }
+
+    public function testALessFileCanBeAddedBeforeTheBuildPaths(): void
+    {
+        // shortenPath() passed the null base path to cleanPath(string): a TypeError
+        $less = $this->tempDir . DIRECTORY_SEPARATOR . 'site.less';
+        file_put_contents($less, 'a { color: red; }');
+        $maker = new CssMaker(null, Helper::stubTools($this->tempDir));
+
+        $maker->addLessFiles(['structure' => [$less]])->setBuildPaths($this->tempDir)->process();
+
+        $this->assertStringContainsString('a { color: red; }', file_get_contents($this->tempDir . '/build/css/default.less'));
+    }
+
+    public function testAFileThatCannotBeRemovedIsLogged(): void
+    {
+        if ('\\' !== DIRECTORY_SEPARATOR) {
+            $this->markTestSkipped('needs Windows: a read-only file cannot be deleted there');
+        }
+
+        // unlink() warns and returns false: the failure was never logged
+        $maker = new class extends CssMaker {
+            public function remove(string $path): void
+            {
+                $this->removeFile($path);
+            }
+
+            public function log(): string
+            {
+                return $this->output->toString(true);
+            }
+        };
+        $file = $this->tempDir . DIRECTORY_SEPARATOR . 'held.less';
+        file_put_contents($file, 'a{}');
+        chmod($file, 0444);
+
+        try {
+            $maker->remove($file);
+            $this->assertFileExists($file);
+        } finally {
+            chmod($file, 0644);
+        }
+
+        $this->assertStringContainsString('Error removing file ' . str_replace('\\', '/', $file), $maker->log());
     }
 }

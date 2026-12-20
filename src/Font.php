@@ -12,6 +12,10 @@ namespace JDZ\CssMaker;
 /**
  * Font class to handle font properties and formats
  * 
+ * One face of a font family: its files by format and the @font-face rule that loads them.
+ * The rule's URLs start with the LESS variable `@PATH_FONTS`, which the theme must define,
+ * ending with a slash (examples/less/core/variables.yml: `PATH_FONTS: '"../fonts/"'`).
+ *
  * @author  Joffrey Demetz <joffrey.demetz@gmail.com>
  */
 class Font
@@ -26,6 +30,10 @@ class Font
   public array $files = [];
   public array $formats = [];
 
+  /**
+   * @param array<string, mixed> $data property => value (type, id, family, style, weight, display,
+   *                                   files), set by setProperties()
+   */
   public function __construct(array $data)
   {
     // the order of src in @font-face: browsers take the first format they support
@@ -41,6 +49,12 @@ class Font
     $this->setProperties($data);
   }
 
+  /**
+   * Sets each property by name, unchecked: an unknown name becomes a dynamic property (deprecated
+   * since PHP 8.2).
+   *
+   * @param array<string, mixed> $data property => value
+   */
   public function setProperties(array $data): self
   {
     foreach ($data as $key => $value) {
@@ -49,6 +63,11 @@ class Font
     return $this;
   }
 
+  /**
+   * Reads $files into the formats: for each of eot, woff2, woff, ttf and svg given, the source
+   * path, the file name and the src entry of the @font-face rule. Other keys (`less`) are skipped.
+   * The files are neither read nor checked here.
+   */
   public function load(): self
   {
     foreach ($this->files as $format => $file) {
@@ -93,11 +112,20 @@ class Font
     return $this;
   }
 
+  /**
+   * The font's `less` file (`files['less']`), merged with the theme by CssMaker; false when there
+   * is none.
+   */
   public function getTheme(): string|false
   {
     return empty($this->files['less']) ? false : $this->files['less'];
   }
 
+  /**
+   * The files load() found, in @font-face order (eot, woff2, woff, ttf, svg); [] before load().
+   *
+   * @return list<object{source: string, filename: string}>
+   */
   public function getFormatFiles(): array
   {
     $files = [];
@@ -114,6 +142,10 @@ class Font
     return $files;
   }
 
+  /**
+   * The @font-face rule: font-display, font-style and font-weight when set, then src with the
+   * loaded formats in order (eot, woff2, woff, ttf, svg). Call load() first: before it src is empty.
+   */
   public function getFontFaceCss(): string
   {
     $faces = [];

@@ -21,7 +21,7 @@ composer require jdz/cssmaker
 
 ### Node.js Dependencies
 
-CssMaker requires Node.js tools for CSS processing. Install them automatically:
+CssMaker requires Node.js tools for CSS processing. Install them (the scripts pin the tested majors: less 4, postcss 8, postcss-cli 11, autoprefixer 10, postcss-safe-parser 7, postcss-discard-comments 7, minify 14):
 
 ```bash
 composer npm:local
@@ -44,7 +44,8 @@ use JDZ\CssMaker\CssMaker;
 // Initialize with optional custom output handler
 $cssMaker = new CssMaker();
 
-// Set build paths (creates directory structure automatically)
+// Set build paths: /path/to/project/tmp/, build/css/ and build/fonts/ must exist
+// (they are not created: a missing one throws a LessMakerException)
 $cssMaker->setBuildPaths('/path/to/project', 'build');
 
 // Add LESS files by category
@@ -120,22 +121,30 @@ $variables = new Variables();
 $variables->set('primary-color', '#3498db');
 $variables->set('screen-breakpoint', '768px');
 
-// YAML format (variables.yml):
-# primary_color: "#3498db"
-# screen_breakpoint: "768px"
-# font_sizes:
-#   small: "12px"
-#   medium: "16px"
-#   large: "24px"
+// YAML format (variables.yml): one value per variable
+# primary-color: "#3498db"
+# screen-breakpoint: "768px"
+# grid-columns: 12
+```
+
+Each variable becomes `@name: value;` at the top of the merged LESS. A number is written as PHP writes it, `true` as `1`, `false` and an empty value as `""`. A map or a list (`font-sizes: { small: 12px }`) is no LESS variable: the build throws a `LessMakerException` naming it. A variables file that does not parse throws too, with the file and the parser's message; a missing one is skipped, like a missing LESS file.
+
+### Process timeout
+
+Each node tool (`lessc`, `postcss`, `minify`) may run 60 seconds; a tool still running then stops the build with a `ProcessTimedOutException`. Raise it for a large theme, or pass `null` for no limit:
+
+```php
+$cssMaker->setProcessTimeout(180);
 ```
 
 ### Custom Output Handler
 
 ```php
 use JDZ\Output\Output;
+use JDZ\Output\Verbosity;
 
 $output = new Output();
-$output->setVerbosity(32); // all: Output::VERBOSITY_ALL on jdz/output 1.x, Verbosity::ALL on 2.x
+$output->setVerbosity(Verbosity::ALL);
 
 $cssMaker = new CssMaker($output);
 // Now you'll see detailed processing information
@@ -146,7 +155,7 @@ $cssMaker = new CssMaker($output);
 The CssMaker follows a structured build pipeline:
 
 1. **🔧 Preparation**
-   - Load variables from YAML/LESS files
+   - Load variables from YAML files
    - Validate directory structure
    - Initialize temporary file management
 
@@ -195,7 +204,7 @@ project/
 │   ├── structure.less       # Main styles
 │   ├── mobile.less          # Mobile styles
 │   └── print.less           # Print styles
-├── tmp/                   # Temporary files (auto-created)
+├── tmp/                   # Temporary files (must exist)
 
 ```
 
@@ -218,7 +227,10 @@ try {
 ```
 
 **Common Error Scenarios:**
-- Missing required directories
+- Missing required directories (`Base directory does not exist: …`, `Temporary path does not exist: …`)
+- A file that cannot be written (`File not written: …`): the build stops, so a file left by an earlier build is never compiled in its place
+- A YAML variables file that does not parse (`Variables file …: …`), or a variable that is a map or a list
+- A node tool that fails (`ProcessFailedException`, with its exit code and error output) or runs past the timeout (`ProcessTimedOutException`)
 - Invalid LESS syntax
 - Missing Node.js dependencies (`lessc`, `postcss`, `minify`)
 - A font file that `addFont()` cannot find or copy (`Font file not found: …`, `Font file not copied: … to …`)
@@ -280,14 +292,14 @@ $cssMaker->setBrowserslist(['> 0.25%', 'last 2 versions', 'not dead']);
 
 ## Requirements
 
-- **PHP**: >= 8.2
+- **PHP**: >= 8.2, tested on 8.2 to 8.6
 - **Composer**: For dependency management
 - **Node.js + npm**: for the `lessc`, `postcss` (postcss-cli, autoprefixer, postcss-safe-parser, postcss-discard-comments) and `minify` command line tools — `composer npm:local` or `composer npm:global` installs them. If they are not on the `PATH`, pass their directory (with a trailing slash) as the second constructor argument: `new CssMaker($output, '/path/to/node_modules/.bin/')`.
 
 ### PHP Dependencies
-- `jdz/output`: ^1.0 || ^2.0 (Output handling)
+- `jdz/output`: ^2.0 (Output handling)
 - `jdz/data`: ^2.0 (Data processing)
-- `symfony/yaml`: ^7.4 (YAML parsing)
+- `symfony/yaml`: ^7.4.23 (YAML parsing)
 - `symfony/process`: ^7.4 (External process execution)
 - `jdz/fontmanager` (Font management - optional, suggested)
 
@@ -305,17 +317,17 @@ $cssMaker->setBrowserslist(['> 0.25%', 'last 2 versions', 'not dead']);
 
 **"lessc command not found"**
 ```bash
-npm install -g less
+npm install -g less@4
 ```
 
 **"postcss command not found"**  
 ```bash
-npm install -g postcss postcss-cli autoprefixer postcss-safe-parser postcss-discard-comments
+npm install -g postcss@8 postcss-cli@11 autoprefixer@10 postcss-safe-parser@7 postcss-discard-comments@7
 ```
 
 **"minify command not found"**
 ```bash
-npm install -g minify
+npm install -g minify@14
 ```
 
 **"Permission denied" errors**
@@ -334,9 +346,10 @@ Enable verbose output for troubleshooting:
 
 ```php
 use JDZ\Output\Output;
+use JDZ\Output\Verbosity;
 
 $output = new Output();
-$output->setVerbosity(32); // all: Output::VERBOSITY_ALL on jdz/output 1.x, Verbosity::ALL on 2.x
+$output->setVerbosity(Verbosity::ALL);
 
 $cssMaker = new CssMaker($output);
 // Detailed processing information will be displayed
@@ -360,12 +373,7 @@ MIT License - see [LICENSE](LICENSE) file for details.
 
 ## Changelog
 
-- **1.0.4** — `postcss()` applies its plugins: the arguments were out of order (`--config` swallowed `--no-map`, `postcss.json` was read as a second input) and postcss-cli 8+ never reads a `postcss.json`, so autoprefixer and postcss-discard-comments never ran. The plugins are now passed on the command line, postcss-safe-parser through a syntax wrapper (`resources/postcss-safe-syntax.cjs`), and the autoprefixer target is `setBrowserslist()` (default `> .5%, last 2 versions, not dead`), passed in `BROWSERSLIST`; `postcss.json` and `.browserslistrc` are gone. The unminified CSS loses its comments and the spaces before `{` and after `:`. A font file that `addFont()` cannot find or copy throws a `LessMakerException` with its path (it was logged and skipped, leaving an `@font-face` pointing at nothing). `jdz/output` ^1.0 || ^2.0.
-- **1.0.3** — The cleaner no longer strips `//` "comments": lessc already removes them, and the pattern cut every URL (`url(https://…)`, SVG data URIs) to the end of its line. Each `/* */` comment ends at its own close (`/**/` used to swallow the next rule); no-break spaces and non-UTF-8 bytes survive (`removeSpaces()` was a TypeError on Latin-1). `@font-face` lists woff2 before ttf. A second `process()` on one maker merges the font themes once; minify writes through a build path with spaces; a font without an id throws its own error. `trim()` replaces `mb_trim()` (PHP 8.4 only, under `php >=8.2`).
-
-- **1.0.2** — PHP >= 8.2, `jdz/data` ^2.0, Symfony ^7.4, PHPUnit 11; the cleaner also strips `//` single-line comments, and removes comments before collapsing whitespace.
-- **1.0.1** — Output goes through `jdz/output` (the bundled `Output` class is gone); test suite split per feature.
-- **1.0.0** — Initial release.
+See [CHANGELOG.md](CHANGELOG.md). 1.1 is the last line: no PHP 8.5 major is planned, fixes land on the `1.1` branch.
 
 ## Support
 

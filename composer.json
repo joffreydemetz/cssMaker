@@ -22,9 +22,9 @@
     ],
     "require": {
         "php": ">=8.2",
-        "jdz/output": "^1.0 || ^2.0",
+        "jdz/output": "^2.0",
         "jdz/data": "^2.0",
-        "symfony/yaml": "^7.4",
+        "symfony/yaml": "^7.4.23",
         "symfony/process": "^7.4"
     },
     "require-dev": {
@@ -46,14 +46,14 @@
     },
     "scripts": {
         "npm:local": [
-            "npm install less",
-            "npm install postcss postcss-cli autoprefixer postcss-safe-parser postcss-discard-comments",
-            "npm install minify"
+            "npm install less@4",
+            "npm install postcss@8 postcss-cli@11 autoprefixer@10 postcss-safe-parser@7 postcss-discard-comments@7",
+            "npm install minify@14"
         ],
         "npm:global": [
-            "npm install -g less",
-            "npm install -g postcss postcss-cli autoprefixer postcss-safe-parser postcss-discard-comments",
-            "npm install -g minify"
+            "npm install -g less@4",
+            "npm install -g postcss@8 postcss-cli@11 autoprefixer@10 postcss-safe-parser@7 postcss-discard-comments@7",
+            "npm install -g minify@14"
         ],
         "test": "phpunit --colors=always --testdox",
         "test:cssmaker": "phpunit tests/CssMakerTest.php",

@@ -219,4 +219,37 @@ class MergerTest extends TestCase
         // Check that additional strings are included
         $this->assertStringContainsString('.footer { text-align: center; }', $content);
     }
+
+    public function testAMapOrAListIsNoLessVariable(): void
+    {
+        // a YAML map reached setVariable(string, string): a TypeError
+        $this->expectException(\JDZ\CssMaker\Exception\LessMakerException::class);
+        $this->expectExceptionMessage('LESS variable "grid" is a map or a list: give it a single value');
+
+        $this->merger->setVariables(['grid' => ['columns' => 12]]);
+    }
+
+    public function testScalarVariablesAreWrittenAsPhpWritesThem(): void
+    {
+        // what YAML gives for "12", "1.5", "true", "false": unchanged from 1.0
+        $this->merger->setVariables(['cols' => 12, 'ratio' => 1.5, 'on' => true, 'off' => false]);
+
+        $content = $this->merger->getContent();
+
+        $this->assertStringContainsString('@cols: 12;', $content);
+        $this->assertStringContainsString('@ratio: 1.5;', $content);
+        $this->assertStringContainsString('@on: 1;', $content);
+        $this->assertStringContainsString('@off: "";', $content);
+    }
+
+    public function testAFormFeedIsTrimmedOnEveryPhpVersion(): void
+    {
+        // PHP 8.6 trim() strips "\f" by default; the explicit list gives 8.2 to 8.5 the same result
+        $file = $this->testTmpDir . DIRECTORY_SEPARATOR . 'ff.less';
+        file_put_contents($file, "\fa { b: c; }\f");
+
+        $this->merger->addFile($file)->addString("\f.x { y: z; }\f");
+
+        $this->assertSame('// ' . $file . "\na { b: c; }\n\n.x { y: z; }\n", $this->merger->getContent());
+    }
 }

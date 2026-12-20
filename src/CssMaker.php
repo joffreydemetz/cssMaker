@@ -14,11 +14,26 @@ use JDZ\CssMaker\Variables;
 use JDZ\CssMaker\Merger;
 use JDZ\CssMaker\Cleaner;
 use JDZ\Output\Output;
+use JDZ\Output\Verbosity;
 use JDZ\CssMaker\Exception\LessMakerException;
 
 /**
+ * Builds a CSS theme from LESS sources: merges the files added per section into
+ * `<theme>.less`, with the @font-face rules of the added fonts on top, compiles it with lessc,
+ * cleans the CSS, runs postcss (autoprefixer) on it and minifies it. The node tools run through
+ * symfony/process, each within the process timeout.
+ *
+ * The sections, in merge order: variables (YAML), mixins, normalize, animations, fonts,
+ * structure, icons, mobile, screen, queries, print. mobile, screen and print are each wrapped
+ * in their media query; mobile and screen split on the LESS variable `screen-breakpoint` (900px
+ * unless a variables file or a subclass sets it).
+ *
+ * The protected methods are the extension API (examples/src/MyCssMaker.php extends the class):
+ * the build steps process() runs, which a subclass can override, and the helpers it can call to
+ * write a file, copy one or register a temporary file.
+ *
  * @author  Joffrey Demetz <joffrey.demetz@gmail.com>
- * */
+ */
 class CssMaker
 {
   protected string $nodejsBinPath;
@@ -36,6 +51,8 @@ class CssMaker
   protected array $fonts = [];
   protected array $tmpFiles = [];
   protected string $screenBreakpointName = 'screen-breakpoint';
+  /** seconds each node tool may run; null: no limit */
+  protected ?float $processTimeout = 60.0;
 
   private array $files = [
     'variables' => [],
@@ -51,14 +68,20 @@ class CssMaker
     'print' => [],
   ];
 
+  /**
+   * Sets the LESS variable `screen-breakpoint` to 900px.
+   *
+   * @param Output|null $output        the build log; none gives an Output with verbosity NONE
+   * @param string      $nodejsBinPath prefixed as is to lessc, postcss and minify, so a folder ends
+   *                                   with its separator; '' runs them from the PATH
+   */
   public function __construct(?Output $output = null, string $nodejsBinPath = '')
   {
     $this->nodejsBinPath = $nodejsBinPath;
 
     if (null === $output) {
       $output = new Output();
-      // 0 = none: jdz/output 2.x dropped the VERBOSITY_* constants, both majors take the integer
-      $output->setVerbosity(0);
+      $output->setVerbosity(Verbosity::NONE);
     }
 
     $this->output = $output;
@@ -67,6 +90,13 @@ class CssMaker
     $this->variables->set($this->screenBreakpointName, '900px');
   }
 
+  /**
+   * Sets the build folders: `<base>/`, `<base>/tmp/`, `<base>/<target>/css/` (where process()
+   * writes the theme) and `<base>/<target>/fonts/` (where addFont() copies the font files).
+   * They must exist: none is created.
+   *
+   * @throws LessMakerException when one of the folders does not exist (see the set*Path() setters)
+   */
   public function setBuildPaths(string $basePath, string $target = 'build'): self
   {
     $this->setBasePath($basePath . '/');
@@ -77,6 +107,36 @@ class CssMaker
   }
 
 
+  /**
+   * How long each node tool (lessc, postcss, minify) may run, in seconds; null for no
+   * limit. A tool still running then is stopped with a ProcessTimedOutException.
+   */
+  public function setProcessTimeout(?float $seconds): self
+  {
+    $this->processTimeout = $seconds;
+    return $this;
+  }
+
+  /**
+   * Seconds each node tool may run, 60 by default; null: no limit.
+   */
+  public function getProcessTimeout(): ?float
+  {
+    return $this->processTimeout;
+  }
+
+  /**
+   * Adds the source files of each section, taken in section order whatever the order of the keys.
+   * The `variables` files are YAML, read into the LESS variables at once (Variables::addFromFile(),
+   * a missing file skipped); the other files go through addLessFile(). A key that is not a section
+   * is ignored.
+   *
+   * @param array<string, list<string>> $paths file paths keyed by section: variables, mixins,
+   *                                           normalize, animations, fonts, structure, icons,
+   *                                           mobile, screen, queries, print
+   *
+   * @throws LessMakerException when a variables file does not parse
+   */
   public function addLessFiles(array $paths): self
   {
     $total = 0;
@@ -105,6 +165,13 @@ class CssMaker
     return $this;
   }
 
+  /**
+   * Adds one LESS file to a section; it is read when process() runs. A missing file and a file
+   * whose name starts with `_` are skipped.
+   *
+   * @param string $type the section (see addLessFiles()); a file added to `variables` or to a name
+   *                     that is not a section is kept but never merged
+   */
   public function addLessFile(string $type, string $path): void
   {
     $fi = new \SplFileInfo($path);
@@ -122,6 +189,20 @@ class CssMaker
     $this->output->info('  ' . $this->shortenPath($path));
   }
 
+  /**
+   * Adds a font: its files are copied into the target fonts folder now, its @font-face rule goes
+   * on top of the theme and its `less` file, if any, joins the `fonts` section at build time.
+   * A font whose id was already added is skipped.
+   *
+   * Call setBuildPaths() first: the files are copied into its target fonts folder.
+   *
+   * @param object $font `id`, `family` and `files` (format => path: eot, woff2, woff, ttf, svg,
+   *                     plus `less` for a theme file), optional `display`, `style` and `weight`
+   *
+   * @throws LessMakerException when setBuildPaths() was not called, a property is missing, a font
+   *                            file is missing or not copied,
+   *                            or anything else fails (message "Font <id>: ...")
+   */
   public function addFont(object $font): void
   {
     // checked before the id is read (a missing id was a PHP warning first)
@@ -129,6 +210,11 @@ class CssMaker
       if (!isset($font->$property)) {
         throw new LessMakerException('Font object is missing required property: ' . $property);
       }
+    }
+
+    // without the fonts folder the files were copied into the current directory
+    if (null === $this->targetFontPath) {
+      throw new LessMakerException('Call setBuildPaths() before addFont(): the target fonts folder is not set');
     }
 
     if (isset($this->fonts[$font->id])) {
@@ -169,6 +255,21 @@ class CssMaker
   }
 
 
+  /**
+   * Builds the theme in the target CSS folder: `<theme>.less` (toLess()), `<theme>.css` (toCss(),
+   * cleanCss(), postcss()) and `<theme>.min.css` (minify()), then deletes the files registered
+   * with addTmpFile(). The .less and .css files stay. Can run again, for the same theme or another:
+   * the sources and fonts added are kept.
+   *
+   * @param string $theme the file name, without extension
+   *
+   * @throws LessMakerException when the build paths are not set or do not exist, or a step fails
+   *                            to write or read a file
+   * @throws \Symfony\Component\Process\Exception\ProcessFailedException when a node tool exits with
+   *         an error
+   * @throws \Symfony\Component\Process\Exception\ProcessTimedOutException when a node tool runs past
+   *         the process timeout
+   */
   public function process(string $theme = 'default'): self
   {
     if (
@@ -208,19 +309,20 @@ class CssMaker
 
   /**
    * Merge LESS files into a single LESS file.
+   *
+   * Writes to $lessFilePath, in this order: the @font-face rules of the fonts, the variables, the
+   * mixins, then the sections (normalize, animations, fonts, structure, icons, mobile, screen,
+   * queries, print). The `less` files of the fonts join the `fonts` section for this build only.
+   *
+   * @throws LessMakerException when a variable is a map or a list, or the file is not written
    */
   protected function toLess(string $lessFilePath): void
   {
     $this->output->step('toLess()');
 
-    // the variables file and the font themes join the list for this build only: a
-    // second process() used to merge the font themes once more per call
+    // the font themes join the list for this build only: a second process() used to
+    // merge them once more per call. The variables reach the LESS through the Merger.
     $files = $this->files;
-
-    $variablesTmpFile = $this->tmpPath . \uniqid('VARIABLES_') . '.less';
-    $this->dumpFile($variablesTmpFile, $this->variables->toFile());
-    $this->tmpFiles[] = $variablesTmpFile;
-    $this->addLessFile('variables', $variablesTmpFile);
 
     $fontFacesCss = '';
     if ($this->fonts) {
@@ -260,6 +362,12 @@ class CssMaker
 
   /**
    * Converts the LESS file to CSS using the lessc command line tool.
+   *
+   * Runs `<nodejsBinPath>lessc <less> <css>` within the process timeout. A failure is logged and
+   * rethrown; process() then checks that the CSS file exists.
+   *
+   * @throws \Symfony\Component\Process\Exception\ProcessFailedException when lessc exits with an error
+   * @throws \Symfony\Component\Process\Exception\ProcessTimedOutException past the process timeout
    */
   protected function toCss(string $lessFilePath, string $cssFilePath): void
   {
@@ -272,6 +380,7 @@ class CssMaker
         $lessFilePath,
         $cssFilePath,
       ]);
+      $process->setTimeout($this->processTimeout);
 
       if (0 !== $process->run()) {
         throw new \Symfony\Component\Process\Exception\ProcessFailedException($process);
@@ -287,13 +396,23 @@ class CssMaker
 
   /**
    * Cleans the generated CSS file by removing unnecessary spaces and comments.
+   *
+   * Rewrites the file in place with Cleaner (block comments, then whitespace). A failure is logged
+   * and rethrown.
+   *
+   * @throws LessMakerException when the file is not read or not written
    */
   protected function cleanCss(string $cssFilePath): void
   {
     $this->output->step('cleanCss()');
 
     try {
-      $cleaner = new Cleaner(file_get_contents($cssFilePath));
+      $css = @\file_get_contents($cssFilePath);
+      if (false === $css) {
+        throw new LessMakerException('File not read: ' . $cssFilePath);
+      }
+
+      $cleaner = new Cleaner($css);
       $cleaner
         ->removeComments()
         ->removeSpaces();
@@ -307,12 +426,23 @@ class CssMaker
     }
   }
 
+  /**
+   * The autoprefixer target, as browserslist queries; postcss() passes them in the BROWSERSLIST
+   * environment variable. Keys are dropped. Default: '> .5%', 'last 2 versions', 'not dead'.
+   *
+   * @param array<string> $queries reindexed: the keys are dropped
+   */
   public function setBrowserslist(array $queries): self
   {
     $this->browserslist = array_values($queries);
     return $this;
   }
 
+  /**
+   * The browserslist queries postcss() targets.
+   *
+   * @return list<string>
+   */
   public function getBrowserslist(): array
   {
     return $this->browserslist;
@@ -334,6 +464,12 @@ class CssMaker
    *
    * The arguments used to be out of order (--config swallowed --no-map, postcss.json was
    * read as a second input) and postcss-cli 8+ never reads a postcss.json: no plugin ran.
+   *
+   * Rewrites the file in place (--replace, no source map) within the process timeout. A failure
+   * is logged and rethrown.
+   *
+   * @throws \Symfony\Component\Process\Exception\ProcessFailedException when postcss exits with an error
+   * @throws \Symfony\Component\Process\Exception\ProcessTimedOutException past the process timeout
    */
   protected function postcss(string $cssFilePath): void
   {
@@ -355,6 +491,7 @@ class CssMaker
         // browserslist reads its target from this variable, ahead of any config file
         'BROWSERSLIST' => implode(', ', $this->browserslist),
       ]);
+      $process->setTimeout($this->processTimeout);
 
       if (0 !== $process->run()) {
         throw new \Symfony\Component\Process\Exception\ProcessFailedException($process);
@@ -370,6 +507,14 @@ class CssMaker
 
   /**
    * Minifies the CSS file using the minify command line tool.
+   *
+   * Runs `<nodejsBinPath>minify <css>` within the process timeout and writes its output to
+   * $minFilePath, replacing the file; the CSS file is left as it is. A failure is logged and
+   * rethrown.
+   *
+   * @throws \Symfony\Component\Process\Exception\ProcessFailedException when minify exits with an error
+   * @throws \Symfony\Component\Process\Exception\ProcessTimedOutException past the process timeout
+   * @throws LessMakerException when the minified file is not written
    */
   protected function minify(string $cssFilePath, string $minFilePath): void
   {
@@ -385,6 +530,7 @@ class CssMaker
         $this->nodejsBinPath . 'minify',
         $cssFilePath,
       ]);
+      $process->setTimeout($this->processTimeout);
 
       if (0 !== $process->run()) {
         throw new \Symfony\Component\Process\Exception\ProcessFailedException($process);
@@ -406,12 +552,22 @@ class CssMaker
   }
 
 
+  /**
+   * Registers a file for process() to delete at the end of a successful build; a failed build
+   * leaves it in place.
+   */
   protected function addTmpFile(string $file): self
   {
     $this->tmpFiles[] = $file;
     return $this;
   }
 
+  /**
+   * The base folder, kept as given (setBuildPaths() passes `<base>/`); shortenPath() logs the
+   * paths under it as `@BASE/...`. The folder is never created.
+   *
+   * @throws LessMakerException ('Base directory does not exist: <path>') when the folder does not exist
+   */
   protected function setBasePath(string $basePath): self
   {
     if (!is_dir($basePath)) {
@@ -423,6 +579,13 @@ class CssMaker
     return $this;
   }
 
+  /**
+   * The folder for temporary files, kept as given (setBuildPaths() passes `<base>/tmp/`), so a
+   * subclass appends a file name to it; shortenPath() logs the paths under it as `@TMP/...`.
+   * The folder is never created.
+   *
+   * @throws LessMakerException ('Temporary path does not exist: <path>') when the folder does not exist
+   */
   protected function setTmpPath(string $tmpPath): self
   {
     if (!is_dir($tmpPath)) {
@@ -434,6 +597,13 @@ class CssMaker
     return $this;
   }
 
+  /**
+   * The folder process() writes the theme files to, kept as given (setBuildPaths() passes
+   * `<base>/<target>/css/`): the file names are appended to it, so it ends with a separator.
+   * The folder is never created.
+   *
+   * @throws LessMakerException ('Target path does not exist: <path>') when the folder does not exist
+   */
   protected function setTargetCssPath(string $targetCssPath): self
   {
     if (!is_dir($targetCssPath)) {
@@ -445,6 +615,13 @@ class CssMaker
     return $this;
   }
 
+  /**
+   * The folder addFont() copies the font files to, kept as given (setBuildPaths() passes
+   * `<base>/<target>/fonts/`): the file names are appended to it, so it ends with a separator;
+   * shortenPath() logs the paths under it as `@FONTS/...`. The folder is never created.
+   *
+   * @throws LessMakerException ('Fonts path does not exist: <path>') when the folder does not exist
+   */
   protected function setTargetFontPath(string $targetFontPath): self
   {
     if (!is_dir($targetFontPath)) {
@@ -457,6 +634,12 @@ class CssMaker
   }
 
 
+  /**
+   * Copies a file, replacing the target.
+   *
+   * @throws LessMakerException ('Font file not copied: <source> to <target>') when the source is
+   *                            missing or the copy fails
+   */
   protected function copyFile(string $source, string $target): void
   {
     $this->output->dump('Copy file');
@@ -472,44 +655,57 @@ class CssMaker
     $this->output->dump('  OK');
   }
 
+  /**
+   * Deletes a file; an empty path, a missing path and a folder are skipped. A file that cannot be
+   * deleted is logged as an error, not thrown: the build is done by then.
+   */
   protected function removeFile(string $path): void
   {
     if ($path && \file_exists($path) && is_file($path)) {
       $this->output->dump('Remove file:');
       $this->output->dump('  File: ' . $this->shortenPath($path));
-      try {
-        unlink($path);
-        $this->output->dump('  OK');
-      } catch (\Throwable $e) {
+      // unlink() warns and returns false: the failure used to go unlogged
+      if (false === @\unlink($path)) {
         $this->output->dump('  KO');
-
         $this->output->error('Error removing file ' . $this->shortenPath($path));
-        $this->output->error($e->getMessage());
+        return;
       }
+
+      $this->output->dump('  OK');
     }
   }
 
+  /**
+   * Writes $content to $path, replacing the file. No chmod: the file gets the default permissions.
+   *
+   * @param bool $showSize log the size written (dump verbosity)
+   *
+   * @throws LessMakerException ('File not written: <path>') when the write fails
+   */
   protected function dumpFile(string $path, string $content, bool $showSize = true): void
   {
     $this->output->dump('Dumping content to file');
     $this->output->dump('  File: ' . $this->shortenPath($path));
 
-    try {
-      file_put_contents($path, $content);
-      chmod($path, 0777);
-      $this->output->dump('  OK');
-      if (true === $showSize) {
-        $this->output->dump('  Size: ' . (\filesize($path) / 1000) . ' Ko');
-      }
-    } catch (\Throwable $e) {
+    // a failed write throws: it was logged, and a file left by the previous build
+    // passed the next check, so a stale theme was compiled. No chmod 0777 any more:
+    // the file gets the default permissions.
+    if (false === @\file_put_contents($path, $content)) {
       $this->output->dump('  KO');
+      throw new LessMakerException('File not written: ' . $path);
+    }
 
-      $this->output->error('Error dumping content to ' . $this->shortenPath($path));
-      $this->output->error($e->getMessage());
+    $this->output->dump('  OK');
+    if (true === $showSize) {
+      $this->output->dump('  Size: ' . (\filesize($path) / 1000) . ' Ko');
     }
   }
 
 
+  /**
+   * The path with forward slashes; with $stripCwd, the current directory (with its trailing slash)
+   * removed from it.
+   */
   protected function cleanPath(string $path, bool $stripCwd = false): string
   {
     $path = str_replace('\\', '/', $path);
@@ -520,11 +716,17 @@ class CssMaker
     return $path;
   }
 
+  /**
+   * The path as logged: forward slashes, and the start replaced by `@TMP/`, `@FONTS/` or `@BASE/`
+   * when it is under the tmp, target fonts or base folder (checked in that order). Before
+   * setBuildPaths() only the slashes change.
+   */
   protected function shortenPath(string $path): string
   {
-    $basePath = $this->cleanPath($this->basePath);
-    $tmpPath = $this->cleanPath($this->tmpPath);
-    $localFontPath = $this->cleanPath($this->targetFontPath);
+    // the paths are null until setBuildPaths(): nothing to shorten then
+    $basePath = $this->cleanPath($this->basePath ?? '');
+    $tmpPath = $this->cleanPath($this->tmpPath ?? '');
+    $localFontPath = $this->cleanPath($this->targetFontPath ?? '');
 
     $path = $this->cleanPath($path);
 
@@ -547,6 +749,12 @@ class CssMaker
   }
 
 
+  /**
+   * Adds the files of the given sections to the merger, in section order; mobile, screen and print
+   * each wrapped in its @media query (mobile below `@screen-breakpoint`, screen from it).
+   *
+   * @param list<string> $types section names
+   */
   private function buildLess(Merger $merger, array $types): void
   {
     $this->output->info('Add LESS for types: ' . implode(', ', $types));
@@ -586,6 +794,9 @@ class CssMaker
     }
   }
 
+  /**
+   * Deletes the files registered with addTmpFile().
+   */
   private function clean(): void
   {
     if ($this->tmpFiles) {

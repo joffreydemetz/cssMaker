@@ -100,12 +100,11 @@ invalid: yaml: content:
 YAML;
         file_put_contents($yamlFile, $invalidYaml);
 
-        // Should not throw exception, should silently handle parse errors
-        $result = $this->variables->addFromFile($yamlFile);
-        $this->assertInstanceOf(Variables::class, $result);
+        // 1.1.0: it was swallowed, and lessc then failed on undefined variables with no hint
+        $this->expectException(\JDZ\CssMaker\Exception\LessMakerException::class);
+        $this->expectExceptionMessage('Variables file ' . $yamlFile . ': ');
 
-        $vars = $this->variables->exportVars();
-        $this->assertEmpty($vars);
+        $this->variables->addFromFile($yamlFile);
     }
 
     public function testAddFromFileEmptyYaml(): void
@@ -118,5 +117,12 @@ YAML;
 
         $vars = $this->variables->exportVars();
         $this->assertEmpty($vars);
+    }
+
+    public function testAMissingFileIsSkipped(): void
+    {
+        $this->variables->addFromFile($this->testTmpDir . DIRECTORY_SEPARATOR . 'missing.yml');
+
+        $this->assertSame([], $this->variables->exportVars());
     }
 }

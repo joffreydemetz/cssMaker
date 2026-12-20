@@ -9,7 +9,8 @@
  */
 require_once realpath(__DIR__ . '/../vendor/autoload.php');
 
-$config = require_once realpath(__DIR__ . '/config.php') ?: [];
+$configFile = __DIR__ . '/config.php';
+$config = \is_file($configFile) ? require $configFile : [];
 
 $target = 'build'; // target folder for the generated CSS and fonts
 $theme = 'default'; // CSS filename
@@ -46,7 +47,7 @@ if (!\is_dir(__DIR__ . '/' . $target . '/images/')) {
 require_once __DIR__ . '/src/MyCssMaker.php';
 
 $output = new \JDZ\Output\Output();
-$output->setVerbosity(32); // all
+$output->setVerbosity(\JDZ\Output\Verbosity::ALL);
 
 $nodejsBinPath = realpath(__DIR__ . '/../node_modules/.bin/') . DIRECTORY_SEPARATOR;
 
@@ -55,10 +56,10 @@ $less = new MyCssMaker($output, $nodejsBinPath);
 try {
     $less->setBuildPaths(realpath(__DIR__ . '/'), $target);
 
-    $less->addLessFiles($config['less'] ?: []);
-    $less->addLocalFonts($config['fonts'] ?: []);
-    $less->addGlyphicons($config['glyphicons'] ?: []);
-    $less->addFlags($config['flags'] ?: []);
+    $less->addLessFiles($config['less'] ?? []);
+    $less->addLocalFonts($config['fonts'] ?? []);
+    $less->addGlyphicons($config['glyphicons'] ?? []);
+    $less->addFlags($config['flags'] ?? []);
 
     $less->process($theme);
 } catch (\Throwable $e) {
